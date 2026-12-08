@@ -8,7 +8,7 @@ Scrape **IIMJobs.com jobs** into JSON or CSV from Python: title, company with it
 
 [IIMJobs](https://www.iimjobs.com) is India's job board for MBA, finance, consulting and management roles. This repository is a small, tested Python client for the hosted
 **[IIMJobs Jobs Scraper – MBA, Finance & Management Jobs India](https://apify.com/data_daemon/iimjobs-jobs-scraper)** on Apify: no browser, proxy, login or scraper maintenance on your side. Price:
-**$2 per 1,000 jobs, full description included, plus $0.001 per run**; Apify's free plan ($5 of credit every month) covers about 2,500 jobs.
+**$5 per 1,000 jobs, full description included, plus $0.001 per run**; Apify's free plan ($5 of credit every month) covers about 1,000 jobs.
 
 ## Quick start
 

@@ -6,7 +6,7 @@
     python scrape.py --input input.json             # any field of the Actor's input schema
     python scrape.py --keyword "product manager" --only-new my-feed   # daily: only jobs not delivered before
 
-Unofficial; not affiliated with IIMJobs. Price: $2 per 1,000 jobs, full description included, plus $0.001 per run.
+Unofficial; not affiliated with IIMJobs. Price: $5 per 1,000 jobs, full description included, plus $0.001 per run.
 """
 import argparse
 import csv
