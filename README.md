@@ -13,7 +13,7 @@ Scrape **IIMJobs.com jobs** into JSON or CSV from Python: title, company with it
 ## Quick start
 
 ```bash
-pip install apify-client
+pip install -r requirements.txt    # apify-client 1.12.1 to 2.x; version 3 returns objects
 export APIFY_TOKEN=your_token      # Apify Console > Settings > Integrations
 python scrape.py --keyword "product manager" --city "Bangalore" --max 50
 ```
@@ -91,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install apify-client && python scrape.py --keyword "product manager" --only-new iimjobs-daily --max 0
+      - run: pip install -r requirements.txt && python scrape.py --keyword "product manager" --only-new iimjobs-daily --max 0
         env: {APIFY_TOKEN: "${{ secrets.APIFY_TOKEN }}"}
       - uses: actions/upload-artifact@v4
         with: {name: iimjobs-jobs, path: "iimjobs-jobs.*"}
@@ -110,7 +110,7 @@ curl -X POST "https://api.apify.com/v2/acts/data_daemon~iimjobs-jobs-scraper/run
 **Apify CLI:** `apify call data_daemon/iimjobs-jobs-scraper --input-file examples/input.json`
 
 **No code:** open the [Actor page](https://apify.com/data_daemon/iimjobs-jobs-scraper), fill the form and export to CSV/Excel, or connect it to Google Sheets,
-Zapier, Make or n8n. AI agents can call it through the Apify MCP server (`https://mcp.apify.com`).
+Zapier, Make or n8n. AI agents can call it as an MCP tool: `https://mcp.apify.com/?tools=data_daemon/iimjobs-jobs-scraper`, with an Apify token as bearer token.
 
 ## FAQ
 
@@ -133,7 +133,7 @@ data, not personal profiles. Check the rules that apply to your use of the data 
 
 ## Related
 
-- [Hirist.tech Jobs Scraper – India IT & Tech Jobs, Full JD](https://apify.com/data_daemon/hirist-jobs-scraper)
+- [Hirist Jobs Scraper (Hirist.tech) – India IT & Tech Jobs API](https://apify.com/data_daemon/hirist-jobs-scraper)
 - [Naukri Jobs Scraper – India Jobs API with Salary (LPA)](https://apify.com/data_daemon/naukri-jobs-scraper)
 - [Foundit Jobs Scraper | foundit.in (Monster India) Jobs API](https://apify.com/data_daemon/foundit-jobs-scraper)
 - [India Jobs Feed | Naukri + 9 Indian Job Boards in One API](https://apify.com/data_daemon/india-jobs-feed)

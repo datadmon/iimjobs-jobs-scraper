@@ -1,6 +1,6 @@
 """IIMJobs scraper: run the hosted Apify Actor `data_daemon/iimjobs-jobs-scraper` and save the jobs as JSON and CSV.
 
-    pip install apify-client
+    pip install "apify-client>=1.12.1,<3"
     export APIFY_TOKEN=...            # Apify Console > Settings > Integrations (free account works)
     python scrape.py --keyword "product manager" --city "Bangalore" --max 50
     python scrape.py --input input.json             # any field of the Actor's input schema
