@@ -65,10 +65,11 @@ This recipe deliberately uses client-owned delivery state (`onlyNewSinceLastRun:
 state could hide jobs after a local output failure. The output `feed-output.json` contains `runId`, `datasetId` and `jobs`.
 Archive or consume that output before the next successful invocation overwrites it.
 
-The script checkpoints a pending run immediately after starting it. If polling, pagination or output saving fails, retry
-with the same state file: it reads the saved run instead of buying another one. A terminal failed run stays pending for
-inspection in Apify Console; explicitly resolve that run before starting a replacement. A crash between the API accepting
-a start and saving its ID remains a small duplicate-run window; the example does not promise exactly-once execution.
+The script marks the order as pending before sending a single start request. If polling, pagination or output saving
+fails, retry with the same state file to resume the saved run. A failed run remains pending for inspection in Apify
+Console. If `pending_run` is null, check Runs for this Actor and input. Fill in the matching run ID as a JSON string
+before retrying. Only remove the `pending_run` field to start over once you have checked for an existing charge and
+recovered any partial results. If calling `feed` directly, use `ApifyClient(token, max_retries=0)`.
 
 State and output are written atomically, output first. Reading beyond the page budget fails without advancing delivered IDs.
 Raise `--max-pages` and retry the pending run. A full row cap may mean more unseen jobs remain; another invocation can drain

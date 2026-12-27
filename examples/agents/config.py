@@ -1,4 +1,5 @@
 ACTOR = "data_daemon/iimjobs-jobs-scraper"
+ACTOR_ID = "fEBnL9mUQr81TGuh4"
 BOARD = "IIMJobs"
 MAX_FIELD = "maxJobs"
 SKIP_FIELD = "skipJobIds"

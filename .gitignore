@@ -1,5 +1,6 @@
 *-jobs.json
 *-jobs.csv
+*.pending.json
 __pycache__/
 .env
 

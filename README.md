@@ -35,6 +35,16 @@ python scrape.py --input examples/input.json
 }
 ```
 
+A fresh invocation buys one run with a default limit of $1. Set `--max-cost` to change the limit.
+A capped run may return fewer jobs. Check the final run message. Keep the same `--out` prefix on persistent storage
+and run one process at a time. The script saves `<prefix>.pending.json` before ordering and removes it after both
+downloads succeed. If a download fails, repeat the same command to resume the saved run.
+
+If the receipt has a null `runId`, first check Runs in Apify Console for this Actor and input. Put the matching run ID
+in that field as a JSON string and repeat the command. If you have confirmed that no order was accepted, move the
+receipt aside before placing a new one. Inspect failed runs for partial results before deciding whether to buy again.
+Keep the receipt and downloaded files private.
+
 ## Sample output
 
 A real run of [`examples/input.json`](examples/input.json) on 5 November 2026

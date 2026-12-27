@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from common import bounded_items
-from config import ACTOR, MAX_FIELD, SKIP_FIELD
+from config import ACTOR, ACTOR_ID, MAX_FIELD, SKIP_FIELD
 from daily_feed import feed
 from job_documents import JobDocumentLoader
 
@@ -14,11 +14,11 @@ class RecipesTest(unittest.TestCase):
     def setUp(self):
         self.rows = json.loads((Path(__file__).parents[1] / 'sample-output.json').read_text(encoding='utf-8'))
         self.client = MagicMock()
-        self.client.actor.return_value.start.return_value = {'id': 'run-1'}
-        self.client.run.return_value.wait_for_finish.return_value = {'id': 'run-1', 'status': 'SUCCEEDED', 'defaultDatasetId': 'data-1'}
+        self.client.actor.return_value.start.return_value = {'id': 'aBcDEfghIjkl01234'}
+        self.client.run.return_value.wait_for_finish.return_value = {'id': 'aBcDEfghIjkl01234', 'status': 'SUCCEEDED', 'actId': ACTOR_ID, 'defaultDatasetId': 'data-1'}
         ds = self.client.dataset.return_value
         ds.get.return_value = {'itemCount': len(self.rows)}
-        ds.list_items.side_effect = lambda **kw: type('Page', (), {'total': len(self.rows), 'items': self.rows[kw['offset']:kw['offset'] + kw['limit']]})()
+        ds.list_items.side_effect = lambda **kw: type('Page', (), {'offset': kw['offset'], 'total': len(self.rows), 'items': self.rows[kw['offset']:kw['offset'] + kw['limit']]})()
 
     def test_real_framework_documents_have_original_citations(self):
         docs = JobDocumentLoader(self.rows + self.rows[:1]).load()
@@ -68,7 +68,48 @@ class RecipesTest(unittest.TestCase):
                 feed(self.client, state_path=state, out_path=out, search={})
             saved = json.loads(state.read_text())
             self.assertEqual(saved['seen'], [])
-            self.assertEqual(saved['pending_run'], 'run-1')
+            self.assertEqual(saved['pending_run'], 'aBcDEfghIjkl01234')
+
+    def test_unknown_receipt_stops_before_a_second_start(self):
+        with TemporaryDirectory() as d:
+            state, out = Path(d)/'state.json', Path(d)/'out.json'
+            out.write_text('prior')
+            self.client.actor.return_value.start.side_effect = TimeoutError()
+            for _ in range(2):
+                with self.assertRaisesRegex(RuntimeError, 'pending_run'):
+                    feed(self.client, state_path=state, out_path=out, search={})
+            self.assertEqual(self.client.actor.return_value.start.call_count, 1)
+            self.assertEqual(out.read_text(), 'prior')
+            saved = json.loads(state.read_text())
+            self.assertIsNone(saved['pending_run'])
+            self.assertEqual(saved['seen'], [])
+            saved['pending_run'] = 'aBcDEfghIjkl01234'
+            state.write_text(json.dumps(saved))
+            rows, _ = feed(self.client, state_path=state, out_path=out, search={})
+            self.assertEqual(len(rows), len(self.rows))
+            self.assertEqual(self.client.actor.return_value.start.call_count, 1)
+
+    def test_retrying_sdk_rejected_before_order(self):
+        self.client.http_client.max_retries = 8
+        with TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, 'max_retries'):
+                feed(self.client, state_path=Path(d)/'state', out_path=Path(d)/'out', search={})
+            self.client.actor.assert_not_called()
+
+    def test_wrong_actor_does_not_advance_feed(self):
+        with TemporaryDirectory() as d:
+            state, out = Path(d)/'state', Path(d)/'out'
+            self.client.run.return_value.wait_for_finish.return_value['actId'] = 'other'
+            with self.assertRaises(RuntimeError):
+                feed(self.client, state_path=state, out_path=out, search={})
+            self.client.dataset.assert_not_called()
+            self.assertEqual(json.loads(state.read_text())['seen'], [])
+
+    def test_failure_to_save_intent_starts_nothing(self):
+        with TemporaryDirectory() as d, patch('daily_feed.atomic_json', side_effect=OSError('full')):
+            with self.assertRaises(OSError):
+                feed(self.client, state_path=Path(d)/'state', out_path=Path(d)/'out', search={})
+            self.client.actor.assert_not_called()
 
     def test_invalid_budgets_never_start_a_run(self):
         with TemporaryDirectory() as d:
@@ -85,7 +126,7 @@ class RecipesTest(unittest.TestCase):
                 feed(self.client, search={'postedWithinDays': 7}, **kw)
 
     def test_short_page_does_not_silently_skip_rows(self):
-        self.client.dataset.return_value.list_items.side_effect = lambda **kw: type('Page', (), {'total': len(self.rows), 'items': []})()
+        self.client.dataset.return_value.list_items.side_effect = lambda **kw: type('Page', (), {'offset': kw['offset'], 'total': len(self.rows), 'items': []})()
         with self.assertRaises(ValueError):
             bounded_items(self.client.dataset.return_value)
 

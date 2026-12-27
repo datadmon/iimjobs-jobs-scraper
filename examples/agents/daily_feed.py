@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from common import atomic_json, bounded_items
-from config import ACTOR, MAX_FIELD, SKIP_FIELD
+from config import ACTOR, ACTOR_ID, MAX_FIELD, SKIP_FIELD
 
 
 def cost_cap(value):
@@ -43,16 +43,25 @@ def feed(client, *, state_path, out_path, search, max_rows=50, max_cost='0.05', 
     seen = set(map(str, state['seen']))
     if len(seen) > 10000:
         raise ValueError('This small-client example supports 10,000 IDs; archive the feed before continuing')
-    if state.get('pending_run'):
-        run = client.run(state['pending_run']).wait_for_finish(wait_secs=180)
-    else:
+    if 'pending_run' not in state:
+        retries = getattr(getattr(client, 'http_client', None), 'max_retries', None)
+        if isinstance(retries, int) and retries:
+            raise ValueError('Set max_retries=0 on the Apify client for paid requests')
         run_input = {**search, MAX_FIELD: max_rows, SKIP_FIELD: sorted(seen), 'onlyNewSinceLastRun': False}
-        run = client.actor(ACTOR).start(run_input=run_input, max_total_charge_usd=cap, timeout_secs=180, memory_mbytes=512)
-        state['pending_run'] = run['id']
+        state['pending_run'] = None
         atomic_json(path, state)
-        run = client.run(run['id']).wait_for_finish(wait_secs=180)
-    if not run or run.get('status') != 'SUCCEEDED':
-        raise RuntimeError('Run did not succeed; saved pending_run allows inspection/resume without starting another run')
+        try:
+            started = client.actor(ACTOR).start(run_input=run_input, max_total_charge_usd=cap, timeout_secs=180, memory_mbytes=512)
+            state['pending_run'] = started['id']
+        except Exception:
+            raise RuntimeError('Start unconfirmed. Check Runs in Apify Console and fill in pending_run before retrying.') from None
+        atomic_json(path, state)
+    run_id = state['pending_run']
+    if not isinstance(run_id, str) or not run_id.isascii() or not run_id.isalnum() or len(run_id) != 17:
+        raise RuntimeError('Check Runs in Apify Console and fill in pending_run before retrying.')
+    run = client.run(run_id).wait_for_finish(wait_secs=180)
+    if not run or run.get('id') != run_id or run.get('actId') != ACTOR_ID or run.get('status') != 'SUCCEEDED':
+        raise RuntimeError('Check the pending run and Actor in Apify Console. Previous output and seen IDs kept.')
     rows = bounded_items(client.dataset(run['defaultDatasetId']), page_size=page_size, max_pages=max_pages)
     if any(row.get('id') is None for row in rows):
         raise ValueError('Missing stable job ID; refusing to advance delivery state')
@@ -81,7 +90,7 @@ def main():
     parser.add_argument('--max-pages', type=int, default=2)
     args = parser.parse_args()
     from apify_client import ApifyClient
-    rows, run = feed(ApifyClient(os.environ['APIFY_TOKEN']), state_path=args.state, out_path=args.out,
+    rows, run = feed(ApifyClient(os.environ['APIFY_TOKEN'], max_retries=0), state_path=args.state, out_path=args.out,
                      search=json.loads(args.input.read_text(encoding='utf-8')), max_rows=args.max_rows,
                      max_cost=args.max_cost, page_size=args.page_size, max_pages=args.max_pages)
     print(f"{len(rows)} unseen jobs; run {run['id']}; output {args.out}")
