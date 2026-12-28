@@ -3,6 +3,10 @@
 *.pending.json
 __pycache__/
 .env
+*.partial.json
+*.partial.csv
+*.restore.csv
+private/
 
 feed-state.json
 feed-state.json.tmp

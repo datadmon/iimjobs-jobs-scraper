@@ -15,7 +15,7 @@ Scrape **IIMJobs.com jobs** into JSON or CSV from Python: title, company with it
 ```bash
 pip install -r requirements.txt    # apify-client 1.12.1 to 2.x; version 3 returns objects
 export APIFY_TOKEN=your_token      # Apify Console > Settings > Integrations
-python scrape.py --keyword "product manager" --city "Bangalore" --max 50
+python scrape.py --keyword "product manager" --city "Bangalore" --max 40
 ```
 
 `scrape.py` starts the Actor, waits for it and writes `iimjobs-jobs.json` (every field) and `iimjobs-jobs.csv`
@@ -45,6 +45,21 @@ in that field as a JSON string and repeat the command. If you have confirmed tha
 receipt aside before placing a new one. Inspect failed runs for partial results before deciding whether to buy again.
 Keep the receipt and downloaded files private.
 
+## Check or recover an order
+
+To download a **successful run you already paid for**, copy its 17-character run ID from Apify Console. Use the same Actor and a fresh file prefix. This reads the existing run, dataset and summary. It never starts another order.
+
+```bash
+python scrape.py --recover-run RUN_ID --out private/recovered
+```
+
+A zero exit means the job IDs, dataset count and job event counts agree for that order and the run reported no delivery failure. A requested job limit can still leave more matches on the board. Check the run message for the applied limits.
+
+A spending stop, unfinished search or failure to save the only-new history gives a nonzero exit. The script preserves the earlier JSON and CSV files. When it can verify the dataset, it saves available rows as `<prefix>.<run-id>.partial.json` and `.partial.csv` for review. The original pending receipt stays in place, so repeating that command cannot buy the same order again. Recovery to a different prefix leaves the original receipt untouched.
+
+Close the JSON and CSV files before downloading. If a file is locked, close it and repeat the same command. The script tries to restore the earlier CSV if replacing the JSON fails. If it cannot restore the CSV, it reports the backup path ending in `.restore.csv`. Keep that file private. A power loss during replacement can still leave a mixed pair. Wait for a successful exit before reading either file. If a recovery download was interrupted after a file appeared, use the same run ID with a fresh prefix.
+
+Read `RUN-SUMMARY` in Apify Console before starting another paid run. Keep the recovered job IDs even if the search stopped early. Some IDs may already be recorded by the feed. For a delivery with a persistent warning, use a new prefix only after you have checked which IDs to exclude. Keep all order files private.
 ## Sample output
 
 A real run of [`examples/input.json`](examples/input.json) on 5 November 2026
@@ -84,28 +99,38 @@ failure/resume tests and pinned dependencies; no LLM key is needed.
 
 ## Daily feed of only new jobs
 
+Already bought a trial? To keep that search, save the entire `nextRun.input` object from the trial’s `RUN-SUMMARY` as `private/search.json`. Check its job limits and use `--input private/search.json` in place of the search flags below. Keep its `skipJobIds` so the trial jobs stay excluded. A new feed starts with no history.
+
+For a fresh search, check up to 40 product manager jobs posted in the last three days. At list price, one start and 40 jobs cost **$0.201**. An empty run costs $0.001.
+
 ```bash
-python scrape.py --keyword "product manager" --only-new iimjobs-daily --max 0
+python scrape.py --keyword "product manager" --only-new iimjobs-daily --days 3 --max 40 --max-cost 0.25 --out private/batch-01
 ```
 
-With `--only-new <name>` the Actor remembers which jobs it has delivered under that name and returns only new ones;
-skipped jobs are not charged. Run it from cron, a GitHub Actions schedule or an Apify schedule:
+**If the download fails**, keep the private folder and retry the exact command with the same output prefix. Check the receipt first if its run ID is missing. On a temporary machine, restore that folder before retrying. Without the receipt a fresh start can cost money and the feed may skip jobs from the lost download. Use `--recover-run` if you already have the successful run ID.
 
-```yaml
-# .github/workflows/iimjobs-daily.yml
-on:
-  schedule: [{cron: "30 2 * * *"}]
-  workflow_dispatch:
-jobs:
-  scrape:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: pip install -r requirements.txt && python scrape.py --keyword "product manager" --only-new iimjobs-daily --max 0
-        env: {APIFY_TOKEN: "${{ secrets.APIFY_TOKEN }}"}
-      - uses: actions/upload-artifact@v4
-        with: {name: iimjobs-jobs, path: "iimjobs-jobs.*"}
+**For the next paid order**, wait for a successful exit, check both files and use a fresh prefix such as `private/batch-02`. Keep the same feed name and use one process at a time. You pay no job charge for IDs the feed skips. A post can be new to your feed even if it was published days ago.
+
+### How to check more than 40 jobs
+
+`--max` limits the total across keywords. Each keyword has its own default limit of 40 even with `--max 0`. To check up to 150 jobs for one keyword over seven days, save this full input as `private/week.json`. Keep any `skipJobIds` you need if you are continuing a trial.
+
+```json
+{
+  "queries": ["product manager"],
+  "postedWithinDays": 7,
+  "maxJobsPerQuery": 150,
+  "maxJobs": 150,
+  "onlyNewSinceLastRun": true,
+  "stateName": "iimjobs-daily"
+}
 ```
+
+```bash
+python scrape.py --input private/week.json --max-cost 0.80 --out private/week-01
+```
+
+This is a separate paid order. One start and 150 jobs cost **$0.751** at list price. The input file replaces the search flags. Keep `--max-cost` and `--out` on the command line. Check `RUN-SUMMARY.continueImport` for more matches if a limit was reached.
 
 ## Other ways to call it
 
