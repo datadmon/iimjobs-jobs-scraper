@@ -52,12 +52,145 @@ def stage(path, write, encoding="utf-8"):
     return tmp
 
 
-def order(client, run_input, cap, pending):
+EXCLUSION_KEYS = ('skipJobIds', 'excludeJobIds', 'skipJobIDs')
+
+
+def excluded_jobs(request):
+    """Return the exact IDs the Actor can recognize, or stop on an ambiguous exclusion list."""
+    import re
+
+    given = None
+    for key in EXCLUSION_KEYS:
+        if key not in request:
+            continue
+        values = request[key]
+        if isinstance(values, str):
+            # A scalar string is split by the Actor. An array entry is always a single ID.
+            values = [x for x in re.split(r"[ \r\n\t\f\v,;]+", values) if x]
+        if not isinstance(values, list):
+            raise ValueError("Give an array with one numeric job ID per entry.")
+        wanted = set()
+        for item in values:
+            if type(item) in (int, float) and 0 < item <= 9007199254740991 and int(item) == item:
+                item = str(int(item))
+            if not isinstance(item, str) or not re.fullmatch(r"[1-9][0-9]*", item.strip(" \r\n\t\f\v")):
+                raise ValueError("Copy each job ID as a separate entry, for example [\"123\", \"456\"].")
+            wanted.add(item.strip())
+        if given is not None and given != wanted:
+            raise ValueError(f"Different exclusion lists. Combine the IDs under {EXCLUSION_KEYS[0]} only.")
+        given = wanted
+    return given or set()
+
+
+def exclusion_problem(request):
+    try:
+        excluded_jobs(request)
+    except ValueError as problem:
+        return str(problem)
+    return None
+
+
+class Once(argparse.Action):
+    """Keep the second occurrence of an order option from silently replacing the first."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = vars(namespace).setdefault("_given", set())
+        if self.dest in seen:
+            parser.error(f"Give {self.option_strings[0]} only once. Check any earlier receipt before retrying.")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
+def read_search(path):
+    problem = None
+
+    def collect(pairs):
+        nonlocal problem
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            problem = "Repeated JSON field. Give each key only once, including in nested settings."
+        return values
+
+    try:
+        request = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=collect)
+    except (ValueError, OSError):
+        sys.exit("Cannot read the input file as JSON. Check its path and contents. No order sent.")
+    return request, problem
+
+
+# Published IIMJobs fields and the historical names understood by this release.
+SEARCH_KEYS = {
+    "site", "queries", "allJobs", "locations", "minExperience", "maxExperience", "postedWithinDays",
+    "includeDescription", "maxJobsPerQuery", "maxJobs", "skipJobIds", "onlyNewSinceLastRun",
+    "stateName", "proxyConfiguration", "excludeJobIds", "skipJobIDs", "onlyNewJobs", "onlyNew",
+    "monitorKey", "fullBoard", "everyJob", "stateKey", "query", "keywords", "keyword", "search",
+    "searchTerms", "q", "maxResults", "maxItems", "limit",
+}
+
+
+def count(value):
+    # The hosted Actor also accepts base-ten digits with an optional zero fractional part.
+    if isinstance(value, str):
+        digits, point, fraction = value.strip().partition(".")
+        if not digits.isascii() or not digits.isdigit() or (point and (not fraction or fraction.strip("0"))):
+            return None
+        digits = digits.lstrip("0") or "0"
+        if len(digits) > 16:
+            return None
+        value = int(digits)
+    if type(value) in (int, float) and 0 <= value <= 9007199254740991 and value == int(value):
+        return int(value)
+    return None
+
+
+def whole_board(request):
+    for key in ("allJobs", "fullBoard", "everyJob"):
+        value = request.get(key)
+        if isinstance(value, str):
+            if value.strip().lower() not in ("", "false", "0", "no", "off"):
+                return True
+        elif isinstance(value, (int, float)) and value:
+            return True
+    for key in ("queries", "query", "keywords", "keyword", "search", "searchTerms", "q"):
+        terms = request.get(key)
+        if isinstance(terms, str):
+            terms = terms.replace("\n", ",").split(",")
+        if isinstance(terms, list) and any(isinstance(t, str) and t.strip() == "*" for t in terms):
+            return True
+    return False
+
+
+def order_problem(request):
+    if request.keys() - SEARCH_KEYS:
+        return "Unrecognized JSON field. Check the current input fields. The total job limit is maxJobs."
+    totals = {count(request[k]) for k in ("maxJobs", "maxResults", "maxItems", "limit") if k in request}
+    if None in totals or len(totals) > 1:
+        return "Give one whole-number total in maxJobs. Zero removes the total limit."
+    if "maxJobsPerQuery" in request:
+        if not count(request["maxJobsPerQuery"]):
+            return "Use a positive whole number for maxJobsPerQuery."
+        if whole_board(request) and not (totals - {0}):
+            return "A whole-board order ignores maxJobsPerQuery. Set a positive maxJobs or remove the per-query limit."
+    if "postedWithinDays" in request and not 1 <= (count(request["postedWithinDays"]) or 0) <= 365:
+        return "Use 1 through 365 for postedWithinDays, or omit that field."
+    return None
+
+
+def order(client, run_input, cap, pending, parse_problem=None):
     fingerprint = hashlib.sha256(json.dumps([ACTOR, run_input, cap], sort_keys=True, allow_nan=False).encode()).hexdigest()
     receipt = {"request": fingerprint, "runId": None}
-    try:
-        file = pending.open("x", encoding="utf-8")
-    except FileExistsError:
+    problem = parse_problem or order_problem(run_input) or exclusion_problem(run_input)
+    if problem:
+        # A previously accepted order can still be downloaded. Never open a new receipt on this path.
+        if not pending.is_file():
+            sys.exit(f"{problem} No order sent. Check any earlier run before retrying.")
+        file = None
+    else:
+        try:
+            file = pending.open("x", encoding="utf-8")
+        except FileExistsError:
+            file = None
+    if file is None:
         saved = json.loads(pending.read_text(encoding="utf-8"))
         if saved.get("request") != fingerprint:
             sys.exit(f"Another order is pending in {pending}. Resume it with the original arguments first.")
@@ -182,6 +315,13 @@ def delivery_problem(client, run, rows, request):
     summary = record.get("value") if isinstance(record, dict) else None
     if not isinstance(summary, dict):
         return "Missing RUN-SUMMARY."
+    if request is not None:
+        try:
+            excluded = excluded_jobs(request)
+        except ValueError:
+            return "Cannot verify the earlier exclusion list. Compare the delivered IDs before ordering again."
+        if not ids.isdisjoint(excluded):
+            return "The dataset contains a job you asked to skip. Check the original order and the delivered IDs."
     site = summary.get("site")
     if ACTOR.endswith("/iimjobs-jobs-scraper"):
         if site not in ("iimjobs", "hirist") or (request is not None and site != request.get("site", "iimjobs")):
@@ -268,22 +408,30 @@ def main():
     ap = argparse.ArgumentParser(description="Scrape IIMJobs jobs to JSON and CSV")
     ap.add_argument("--keyword", action="append", help="search keyword (repeatable)")
     ap.add_argument("--city", action="append", help="city / location filter (repeatable)")
-    ap.add_argument("--days", type=int, help="only jobs posted within N days")
-    ap.add_argument("--max", type=int, default=50, help="max jobs in total (0 removes the total cap, default 40 per keyword)")
-    ap.add_argument("--only-new", metavar="FEED", help="return only jobs not delivered to this feed name before")
-    ap.add_argument("--input", help="JSON file with the full Actor input (overrides the flags above)")
-    ap.add_argument("--out", default="iimjobs-jobs", help="output file prefix")
-    ap.add_argument("--max-cost", type=float, default=1.0, help="stop the run at this many USD")
-    ap.add_argument("--recover-run", metavar="RUN_ID", help="read a completed run to a fresh prefix without buying another")
+    ap.add_argument("--days", action=Once, type=int, help="only jobs posted within N days")
+    ap.add_argument("--max", action=Once, type=int, default=None, help="max jobs in total (0 removes the total cap, default 40 per keyword)")
+    ap.add_argument("--only-new", action=Once, metavar="FEED", help="return only jobs not delivered to this feed name before")
+    ap.add_argument("--input", action=Once, help="full JSON input, without search flags")
+    ap.add_argument("--out", action=Once, default="iimjobs-jobs", help="output file prefix")
+    ap.add_argument("--max-cost", action=Once, type=float, default=1.0, help="stop the run at this many USD")
+    ap.add_argument("--recover-run", action=Once, metavar="RUN_ID", help="read a completed run to a fresh prefix without buying another")
     a = ap.parse_args()
     if not a.out.strip():
         ap.error("Choose a nonempty output prefix.")
     if a.input is not None and not a.input.strip():
         ap.error("Choose an input file or omit --input.")
-    if a.recover_run is not None:
-        if a.input:
-            ap.error("Use --recover-run without --input. No new order is sent.")
-    elif not a.input:
+    fields = (a.keyword, getattr(a, "city", None), a.days, a.max, a.only_new)
+    selected = any(value is not None for value in fields)
+    if a.recover_run is not None and (selected or a.input):
+        ap.error("Use --recover-run with a fresh --out prefix and no search flags or input file.")
+    if a.input and selected:
+        ap.error("Put the whole search in --input or use search flags alone. No order sent. Check any pending receipt before retrying.")
+    if a.max is None:
+        a.max = 50
+    if not a.input and a.recover_run is None:
+        for field, values in (("--keyword", a.keyword), ("--city", getattr(a, "city", None))):
+            if any(not value.strip() for value in values or ()):
+                ap.error(f"Give each {field} a nonempty value or leave it out. For an earlier purchase, check its receipt before ordering again.")
         if a.only_new is not None and not a.only_new.strip():
             ap.error("Name the feed after --only-new, or omit it to buy a fresh export.")
         if a.max < 0:
@@ -294,8 +442,9 @@ def main():
             if a.days < 0:
                 ap.error("--days cannot be negative.")
 
+    parse_problem = None
     if a.input:
-        run_input = json.loads(Path(a.input).read_text(encoding="utf-8"))
+        run_input, parse_problem = read_search(a.input)
     else:
         run_input = {"maxJobs": a.max}
         if a.keyword:
@@ -323,7 +472,7 @@ def main():
     client.http_client.max_retries = 0
     if a.recover_run is not None:
         return recover_run(client, a.recover_run, data, table, pending)
-    run = order(client, run_input, a.max_cost, pending)
+    run = order(client, run_input, a.max_cost, pending, parse_problem)
     print(f"Reading run {run['id']}. If interrupted, retry with the same arguments.", file=sys.stderr, flush=True)
     finish_download(client, run, data, table, pending, run_input)
 

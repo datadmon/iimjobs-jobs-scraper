@@ -107,6 +107,10 @@ For a fresh search, check up to 40 product manager jobs posted in the last three
 python scrape.py --keyword "product manager" --only-new iimjobs-daily --days 3 --max 40 --max-cost 0.25 --out private/batch-01
 ```
 
+**Exclude earlier purchases.** Put one ID in each array entry, for example `["123", "456"]`. An entry like `"123,456"` inside an array does not skip either job. Use a single list under `skipJobIds` and keep the IDs as strings when copying from a spreadsheet. If an earlier order used an ambiguous list, check the delivered IDs before spending again.
+
+Use either the search flags or a complete input file. With `--input`, put the search, feed name, dates and row limits in JSON. Keep `--out` and `--max-cost` on the command line. A mixed command stops before ordering. Give each JSON key once. Only `--keyword` and, where supported, `--city` are repeatable. Older clients used the final value of a repeated option. Check the original order before retrying with just that value. Earlier versions ignored the search flags in file mode. To resume an earlier file order, first confirm its pending receipt is still present, then keep the JSON, cost limit and output prefix unchanged and omit the ignored flags. For a completed order with a blank keyword or location, check its run ID in Apify Console. Download it with `--recover-run RUN_ID` and a fresh `--out` prefix, leaving out the search flags and input file.
+
 **If the download fails**, keep the private folder and retry the exact command with the same output prefix. Check the receipt first if its run ID is missing. On a temporary machine, restore that folder before retrying. Without the receipt a fresh start can cost money and the feed may skip jobs from the lost download. Use `--recover-run` if you already have the successful run ID.
 
 **For the next paid order**, wait for a successful exit, check both files and use a fresh prefix such as `private/batch-02`. Keep the same feed name and use one process at a time. You pay no job charge for IDs the feed skips. A post can be new to your feed even if it was published days ago.
@@ -131,6 +135,8 @@ python scrape.py --input private/week.json --max-cost 0.80 --out private/week-01
 ```
 
 This is a separate paid order. One start and 150 jobs cost **$0.751** at list price. The input file replaces the search flags. Keep `--max-cost` and `--out` on the command line. Check `RUN-SUMMARY.continueImport` for more matches if a limit was reached.
+
+A new file order stops if a top-level field is unknown, the total limits conflict or a count is invalid. Use `maxJobs` for the total. Zero removes the total limit. For a whole-board search (`allJobs` or `*`), the board ignores `maxJobsPerQuery`. Omit it or give a positive `maxJobs`. Otherwise the per-query limit must be at least one. Use 1 to 365 for `postedWithinDays` or leave it out. Check new fields in Apify Console if your client is older. A matching receipt can still fetch an earlier order.
 
 ## Other ways to call it
 
